@@ -1,12 +1,14 @@
-﻿import 'dart:io';
+﻿import 'dart:convert';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
+import 'dart:io' show File;
 import '../models/expense_model.dart';
 import '../models/year_settings.dart';
 import '../providers/finance_provider.dart';
@@ -37,20 +39,31 @@ class SettingsScreen extends StatelessWidget {
           ]),
     ];
 
-    final csvData = ListToCsvConverter().convert(rows);
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/expense_tracker_export_${DateTime.now().millisecondsSinceEpoch}.csv');
-    await file.writeAsString(csvData);
-    await Share.shareXFiles([XFile(file.path)], text: 'Personal Expense & Savings Tracker CSV Export');
+    final csvData = csv.encode(rows);
+    final fileName = 'expense_tracker_export_${DateTime.now().millisecondsSinceEpoch}.csv';
+
+    if (kIsWeb) {
+      final bytes = Uint8List.fromList(utf8.encode(csvData));
+      await Share.shareXFiles([XFile.fromData(bytes, name: fileName, mimeType: 'text/csv')]);
+    } else {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsString(csvData);
+      await Share.shareXFiles([XFile(file.path)], text: 'Personal Expense & Savings Tracker CSV Export');
+    }
   }
 
   Future<void> _importCsv(BuildContext context, FinanceProvider provider) async {
-    final result = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['csv']);
-    if (result == null || result.files.single.path == null) return;
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['csv'],
+    );
+    if (files == null || files.isEmpty) return;
 
-    final file = File(result.files.single.path!);
-    final content = await file.readAsString();
-    final rows = CsvToListConverter().convert(content);
+    final pickedFile = files.first;
+    final content = await pickedFile.xFile.readAsString();
+
+    final rows = csv.decode(content);
     if (rows.length <= 1) return;
 
     final uuid = const Uuid();
@@ -64,7 +77,6 @@ class SettingsScreen extends StatelessWidget {
         continue;
       }
       try {
-        // Supports both [Date, Category, Description, PaymentMethod, Amount] and exported format
         int offset = r.length >= 6 && r[0].toString().toLowerCase() == 'expense' ? 1 : 0;
         if (r.length >= 6 && r[0].toString().toLowerCase() != 'expense' && offset == 0 && r[0].toString().contains('Balance')) {
           continue;
@@ -81,7 +93,6 @@ class SettingsScreen extends StatelessWidget {
         }
         final pm = pmStr.contains('card') ? PaymentMethod.card : PaymentMethod.cash;
 
-        // Duplicate check
         final isDup = provider.allExpenses.any((e) =>
             e.date == CalculationEngine.normalizeDate(date) &&
             e.category == category &&
@@ -432,4 +443,5 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 }
+
 
